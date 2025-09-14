@@ -1,0 +1,60 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  # - "first_rules.yml"
+  # - "second_rules.yml"
+
+scrape_configs:
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  - job_name: 'auth-service'
+    static_configs:
+      - targets: ['auth-service:9091']
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+
+  - job_name: 'game-service'
+    static_configs:
+      - targets: ['game-service:9092']
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+
+  - job_name: 'chat-service'
+    static_configs:
+      - targets: ['chat-service:9093']
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+
+  - job_name: 'leaderboard-service'
+    static_configs:
+      - targets: ['leaderboard-service:9094']
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+
+  - job_name: 'gateway-service'
+    static_configs:
+      - targets: ['gateway-service:9095']
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+
+  - job_name: 'postgres'
+    static_configs:
+      - targets: ['postgres:9187']
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis:9121']
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+
+  - job_name: 'kafka'
+    static_configs:
+      - targets: ['kafka:9308']
+    metrics_path: '/metrics'
+    scrape_interval: 30s

@@ -1,0 +1,419 @@
+version: '3.8'
+
+services:
+  # Infrastructure Services
+  postgres:
+    image: postgres:15-alpine
+    container_name: game-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-game_db}
+      POSTGRES_USER: ${POSTGRES_USER:-game_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-game_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-game_user} -d ${POSTGRES_DB:-game_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - game-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: game-redis
+    command: redis-server --requirepass ${REDIS_PASSWORD:-redis_password} --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - game-network
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: game-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_logs:/var/lib/zookeeper/log
+    ports:
+      - "2181:2181"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo ruok | nc localhost 2181"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - game-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: game-kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,PLAINTEXT_HOST://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - game-network
+
+  # Application Services
+  gateway:
+    build:
+      context: ./services/gateway
+      dockerfile: Dockerfile
+      target: production
+    container_name: game-gateway
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      JWT_SECRET: ${JWT_SECRET:-your-super-secret-jwt-key}
+      REDIS_URI: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+      KAFKA_BROKERS: kafka:29092
+      POSTGRES_URI: postgresql://${POSTGRES_USER:-game_user}:${POSTGRES_PASSWORD:-game_password}@postgres:5432/${POSTGRES_DB:-game_db}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+      BUILD_VERSION: ${BUILD_VERSION:-1.0.0}
+      GIT_SHA: ${GIT_SHA:-unknown}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - game-network
+
+  auth:
+    build:
+      context: ./services/auth
+      dockerfile: Dockerfile
+      target: production
+    container_name: game-auth
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      JWT_SECRET: ${JWT_SECRET:-your-super-secret-jwt-key}
+      POSTGRES_URI: postgresql://${POSTGRES_USER:-game_user}:${POSTGRES_PASSWORD:-game_password}@postgres:5432/${POSTGRES_DB:-game_db}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+      BUILD_VERSION: ${BUILD_VERSION:-1.0.0}
+      GIT_SHA: ${GIT_SHA:-unknown}
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - game-network
+
+  game:
+    build:
+      context: ./services/game
+      dockerfile: Dockerfile
+      target: production
+    container_name: game-game
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      REDIS_URI: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+      KAFKA_BROKERS: kafka:29092
+      POSTGRES_URI: postgresql://${POSTGRES_USER:-game_user}:${POSTGRES_PASSWORD:-game_password}@postgres:5432/${POSTGRES_DB:-game_db}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+      BUILD_VERSION: ${BUILD_VERSION:-1.0.0}
+      GIT_SHA: ${GIT_SHA:-unknown}
+    ports:
+      - "3002:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - game-network
+
+  chat:
+    build:
+      context: ./services/chat
+      dockerfile: Dockerfile
+      target: production
+    container_name: game-chat
+    environment:
+      NODE_ENV: production
+      PORT: 3003
+      REDIS_URI: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+      KAFKA_BROKERS: kafka:29092
+      POSTGRES_URI: postgresql://${POSTGRES_USER:-game_user}:${POSTGRES_PASSWORD:-game_password}@postgres:5432/${POSTGRES_DB:-game_db}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+      BUILD_VERSION: ${BUILD_VERSION:-1.0.0}
+      GIT_SHA: ${GIT_SHA:-unknown}
+    ports:
+      - "3003:3003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - game-network
+
+  leaderboard:
+    build:
+      context: ./services/leaderboard
+      dockerfile: Dockerfile
+      target: production
+    container_name: game-leaderboard
+    environment:
+      NODE_ENV: production
+      PORT: 3004
+      REDIS_URI: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+      KAFKA_BROKERS: kafka:29092
+      POSTGRES_URI: postgresql://${POSTGRES_USER:-game_user}:${POSTGRES_PASSWORD:-game_password}@postgres:5432/${POSTGRES_DB:-game_db}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+      BUILD_VERSION: ${BUILD_VERSION:-1.0.0}
+      GIT_SHA: ${GIT_SHA:-unknown}
+    ports:
+      - "3004:3004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3004/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - game-network
+
+  game-logic:
+    build:
+      context: ./services/game-logic
+      dockerfile: Dockerfile
+      target: production
+    container_name: game-logic
+    environment:
+      NODE_ENV: production
+      PORT: 3005
+      REDIS_URI: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+      KAFKA_BROKERS: kafka:29092
+      POSTGRES_URI: postgresql://${POSTGRES_USER:-game_user}:${POSTGRES_PASSWORD:-game_password}@postgres:5432/${POSTGRES_DB:-game_db}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+      BUILD_VERSION: ${BUILD_VERSION:-1.0.0}
+      GIT_SHA: ${GIT_SHA:-unknown}
+    ports:
+      - "3005:3005"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3005/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - game-network
+
+  events:
+    build:
+      context: ./services/events-service
+      dockerfile: Dockerfile
+      target: production
+    container_name: game-events
+    environment:
+      NODE_ENV: production
+      PORT: 3006
+      REDIS_URI: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+      KAFKA_BROKERS: kafka:29092
+      POSTGRES_URI: postgresql://${POSTGRES_USER:-game_user}:${POSTGRES_PASSWORD:-game_password}@postgres:5432/${POSTGRES_DB:-game_db}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+      BUILD_VERSION: ${BUILD_VERSION:-1.0.0}
+      GIT_SHA: ${GIT_SHA:-unknown}
+    ports:
+      - "3006:3006"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3006/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - game-network
+
+  sync:
+    build:
+      context: ./services/sync-service
+      dockerfile: Dockerfile
+      target: production
+    container_name: game-sync
+    environment:
+      NODE_ENV: production
+      PORT: 3007
+      REDIS_URI: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+      KAFKA_BROKERS: kafka:29092
+      POSTGRES_URI: postgresql://${POSTGRES_USER:-game_user}:${POSTGRES_PASSWORD:-game_password}@postgres:5432/${POSTGRES_DB:-game_db}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+      BUILD_VERSION: ${BUILD_VERSION:-1.0.0}
+      GIT_SHA: ${GIT_SHA:-unknown}
+    ports:
+      - "3007:3007"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3007/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - game-network
+
+  # Monitoring Services
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: game-prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - game-network
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: game-grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - game-network
+
+volumes:
+  postgres_data:
+  redis_data:
+  zookeeper_data:
+  zookeeper_logs:
+  kafka_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  game-network:
+    driver: bridge

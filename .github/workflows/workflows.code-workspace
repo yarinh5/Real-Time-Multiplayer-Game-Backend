@@ -1,0 +1,43 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../../config"
+		},
+		{
+			"path": "../../load-testing"
+		},
+		{
+			"path": "../../monitoring"
+		},
+		{
+			"path": "../../monitoring/grafana"
+		},
+		{
+			"path": "../../node_modules"
+		},
+		{
+			"path": "../../prisma"
+		},
+		{
+			"path": "../../services"
+		},
+		{
+			"path": "../../shared"
+		},
+		{
+			"path": "../../shared/dist"
+		},
+		{
+			"path": "../../shared/src"
+		},
+		{
+			"path": "../../shared/types"
+		},
+		{
+			"path": "../../shared/utils"
+		}
+	]
+}
